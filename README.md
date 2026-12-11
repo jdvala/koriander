@@ -1,8 +1,8 @@
-# Koriande
+# koriander
 
-**Koriande** is a local-first, three-stage German postal address parser built for high field-level accuracy on noisy real-world text (invoices, email footers, CRM exports, and OCR blocks) without heavy C/C++ build dependencies.
+**koriander** is a local-first, three-stage German postal address parser built for high field-level accuracy on noisy real-world text (invoices, email footers, CRM exports, and OCR blocks) without heavy C/C++ build dependencies.
 
-Instead of relying on a single statistical tagger or an ungrounded LLM, Koriande combines deterministic German rules, neural span isolation, schema-constrained LLM extraction, and offline geographic verification:
+Instead of relying on a single statistical tagger or an ungrounded LLM, koriander combines deterministic German rules, neural span isolation, schema-constrained LLM extraction, and offline geographic verification:
 
 1. **Stage 1 — Deterministic Anchors + GLiNER2.5 Preprocessing (`stage1_preprocess.py`):** Normalizes Unicode (`NFKC`), extracts high-precision German routing and delivery patterns (`c/o`, `z. Hd.`, `Postfach`, `Packstation`, `Postnummer`, `D-`/`DE-` PLZ prefixes, floor/unit markers), and runs `fastino/gliner2.5-multi-v1` to isolate the address block from surrounding distractors (phone numbers, emails, invoice/VAT IDs).
 2. **Stage 2 — Constrained Local LLM Extraction (`stage2_llm.py`):** Uses `pydantic-ai` at `temperature=0.0` against any OpenAI-compatible local server (`Ollama`, `llama.cpp`, `mlx_lm.server`, `vLLM`) to emit validated JSON. Includes an optional fast-path gate that routes unambiguous Stage 1 extractions straight to Stage 3.
@@ -14,7 +14,7 @@ Instead of relying on a single statistical tagger or an ungrounded LLM, Koriande
 
 ```mermaid
 flowchart TD
-    subgraph Offline["Offline Build Pipeline (src/koriande/scripts/build_gazetteer_de.py)"]
+    subgraph Offline["Offline Build Pipeline (src/koriander/scripts/build_gazetteer_de.py)"]
         GeoNames["GeoNames DE.zip<br/>(PLZ, Ort, Bundesland)"]
         OSM["Geofabrik OSM .osm.pbf<br/>(PLZ, City, Street)"]
         DuckDB[("data/gazetteer.duckdb<br/>Tables: postal_codes, streets")]
@@ -79,7 +79,7 @@ flowchart TD
 ├── README.md
 ├── uv.lock
 └── src
-    └── koriande
+    └── koriander
         ├── __init__.py
         ├── pipeline.py                  # End-to-end 3-stage orchestrator
         ├── schema.py                   # Stage 1, Stage 2, and final Pydantic models
@@ -118,18 +118,18 @@ cp .env.example .env
 
 ## Building the German Gazetteer
 
-Before running Koriande, build `src/koriande/data/gazetteer.duckdb`. The ETL script downloads GeoNames `DE.zip` and streams OpenStreetMap extracts via `pyosmium` to index German 5-digit postal codes (*PLZ*), municipalities (*Ort*), federal states (*Bundesland*), and deduplicated street names.
+Before running koriander, build `src/koriande/data/gazetteer.duckdb`. The ETL script downloads GeoNames `DE.zip` and streams OpenStreetMap extracts via `pyosmium` to index German 5-digit postal codes (*PLZ*), municipalities (*Ort*), federal states (*Bundesland*), and deduplicated street names.
 
 **Quick test build (Bremen only, ~5 seconds):**
 
 ```bash
-uv run src/koriande/scripts/build_gazetteer_de.py --region bremen
+uv run src/koriander/scripts/build_gazetteer_de.py --region bremen
 ```
 
 **Full nationwide build (all of Germany, ~4.3 GB OSM download, ~45 seconds):**
 
 ```bash
-uv run src/koriande/scripts/build_gazetteer_de.py --region germany
+uv run src/koriander/scripts/build_gazetteer_de.py --region germany
 ```
 
 You can also target any individual German federal state slug supported by Geofabrik (e.g., `--region bayern`, `--region berlin`, `--region hessen`).
@@ -138,22 +138,22 @@ You can also target any individual German federal state slug supported by Geofab
 
 ## Configuration
 
-All settings are managed in `src/koriande/settings.py` via `pydantic-settings` and can be overridden in `.env` or environment variables using the `KORIANDE_` prefix:
+All settings are managed in `src/koriander/settings.py` via `pydantic-settings` and can be overridden in `.env` or environment variables using the `KORIANDE_` prefix:
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
-| `KORIANDE_GAZETTEER_DB_PATH` | `src/koriande/data/gazetteer.duckdb` | Path to the compiled DuckDB gazetteer |
-| `KORIANDE_GLINER_MODEL_NAME` | `fastino/gliner2.5-multi-v1` | Hugging Face model ID for Stage 1 span extraction |
-| `KORIANDE_GLINER_DEVICE` | `cpu` | Inference device for GLiNER2.5 (`cpu`, `cuda`, `mps`) |
-| `KORIANDE_LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible base URL for Stage 2 |
-| `KORIANDE_LLM_MODEL_NAME` | `qwen2.5:7b-instruct` | Model identifier served at `LLM_BASE_URL` |
-| `KORIANDE_LLM_API_KEY` | `local` | API key passed to the OpenAI-compatible provider |
-| `KORIANDE_LLM_TEMPERATURE` | `0.0` | Sampling temperature for structured extraction |
-| `KORIANDE_ENABLE_FAST_PATH` | `true` | Bypass Stage 2 LLM when Stage 1 + Stage 3 verify cleanly |
-| `KORIANDE_CITY_FUZZY_THRESHOLD` | `80` | Minimum RapidFuzz score (`0–100`) for city matching |
-| `KORIANDE_STREET_FUZZY_THRESHOLD` | `86` | Minimum RapidFuzz score (`0–100`) for street snapping |
-| `KORIANDE_API_HOST` | `0.0.0.0` | FastAPI bind host |
-| `KORIANDE_API_PORT` | `8000` | FastAPI bind port |
+| `koriander_GAZETTEER_DB_PATH` | `src/koriande/data/gazetteer.duckdb` | Path to the compiled DuckDB gazetteer |
+| `koriander_GLINER_MODEL_NAME` | `fastino/gliner2.5-multi-v1` | Hugging Face model ID for Stage 1 span extraction |
+| `koriander_GLINER_DEVICE` | `cpu` | Inference device for GLiNER2.5 (`cpu`, `cuda`, `mps`) |
+| `koriander_LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible base URL for Stage 2 |
+| `koriander_LLM_MODEL_NAME` | `qwen2.5:7b-instruct` | Model identifier served at `LLM_BASE_URL` |
+| `koriander_LLM_API_KEY` | `local` | API key passed to the OpenAI-compatible provider |
+| `koriander_LLM_TEMPERATURE` | `0.0` | Sampling temperature for structured extraction |
+| `koriander_ENABLE_FAST_PATH` | `true` | Bypass Stage 2 LLM when Stage 1 + Stage 3 verify cleanly |
+| `koriander_CITY_FUZZY_THRESHOLD` | `80` | Minimum RapidFuzz score (`0–100`) for city matching |
+| `koriander_STREET_FUZZY_THRESHOLD` | `86` | Minimum RapidFuzz score (`0–100`) for street snapping |
+| `koriander_API_HOST` | `0.0.0.0` | FastAPI bind host |
+| `koriander_API_PORT` | `8000` | FastAPI bind port |
 
 ---
 
@@ -218,9 +218,9 @@ curl -X POST http://localhost:8000/parse \
 ### 3. Python API
 
 ```python
-from koriande.pipeline import KoriandePipeline
+from koriander.pipeline import KoriandePipeline
 
-pipeline = KoriandePipeline()
+pipeline = korianderPipeline()
 try:
     parsed = pipeline.parse("Kirchstr. 8, 97209 Veitshöchheim")
     print(parsed.model_dump())
@@ -232,7 +232,7 @@ finally:
 
 ## Development, Linting & Type Checking
 
-Koriande uses **Ruff** for linting/formatting and **ty** for static type checking, enforced via `pre-commit`:
+koriander uses **Ruff** for linting/formatting and **ty** for static type checking, enforced via `pre-commit`:
 
 ```bash
 # Lint and auto-fix
