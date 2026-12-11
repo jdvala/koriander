@@ -1,5 +1,7 @@
 # koriander
 
+![koriander banner](assets/koriander-banner.jpg)
+
 **koriander** is a local-first, three-stage German postal address parser built for high field-level accuracy on noisy real-world text (invoices, email footers, CRM exports, and OCR blocks) without heavy C/C++ build dependencies.
 
 Instead of relying on a single statistical tagger or an ungrounded LLM, koriander combines deterministic German rules, neural span isolation, schema-constrained LLM extraction, and offline geographic verification:
