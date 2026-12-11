@@ -4,9 +4,9 @@
 
 Instead of relying on a single statistical tagger or an ungrounded LLM, koriander combines deterministic German rules, neural span isolation, schema-constrained LLM extraction, and offline geographic verification:
 
-1. **Stage 1 — Deterministic Anchors + GLiNER2.5 Preprocessing (`stage1_preprocess.py`):** Normalizes Unicode (`NFKC`), extracts high-precision German routing and delivery patterns (`c/o`, `z. Hd.`, `Postfach`, `Packstation`, `Postnummer`, `D-`/`DE-` PLZ prefixes, floor/unit markers), and runs `fastino/gliner2.5-multi-v1` to isolate the address block from surrounding distractors (phone numbers, emails, invoice/VAT IDs).
-2. **Stage 2 — Constrained Local LLM Extraction (`stage2_llm.py`):** Uses `pydantic-ai` at `temperature=0.0` against any OpenAI-compatible local server (`Ollama`, `llama.cpp`, `mlx_lm.server`, `vLLM`) to emit validated JSON. Includes an optional fast-path gate that routes unambiguous Stage 1 extractions straight to Stage 3.
-3. **Stage 3 — Offline DuckDB Gazetteer Grounding (`stage3_grounding.py`):** Cross-checks extracted `postal_code`, `city`, and `street` fields against a local DuckDB database built from **GeoNames** and **OpenStreetMap**, backfilling missing postal codes, populating the *Bundesland* (`state`), fuzzy-snapping abbreviated streets (e.g., `Hauptstr.` to `Hauptstraße`) within the matched PLZ, and flagging contradictions as `needs_review`.
+1. **Stage 1 — Deterministic Anchors + GLiNER2.5 Preprocessing (`stage1_preprocess.py`):** Normalizes Unicode (`NFKC`), extracts high-precision German routing and delivery patterns (`c/o`, `z. Hd.`, `zu Händen`, `bei`, `Postfach`, `Packstation`/`Postfiliale`/`Paketshop`, `Postnummer`, `D-`/`DE-` PLZ prefixes, floor/unit markers), and runs `fastino/gliner2.5-multi-v1` to isolate the address block and strip surrounding distractors (phone numbers, emails, invoice/tax/reference IDs).
+2. **Stage 2 — Constrained Local LLM Extraction (`stage2_llm.py`):** Uses `pydantic-ai` (`PromptedOutput`) at `temperature=0.0` against any OpenAI-compatible local server (`mlx_lm.server`, Ollama, `llama.cpp`, `vLLM`) to emit validated `LLMExtractedAddress` JSON. Includes an optional fast-path gate that bypasses the LLM when Stage 1 hints and Stage 3 grounding verify cleanly.
+3. **Stage 3 — Offline DuckDB Gazetteer Grounding (`stage3_grounding.py`):** Normalizes common German street abbreviations (e.g., `Str.` → `Straße`), cross-checks `postal_code` and `city` against a local GeoNames DuckDB database using RapidFuzz (`WRatio`), backfills missing postal codes for unique city matches, populates the *Bundesland* (`state`), and flags PLZ/city contradictions as `needs_review`.
 
 ---
 
@@ -16,10 +16,8 @@ Instead of relying on a single statistical tagger or an ungrounded LLM, koriande
 flowchart TD
     subgraph Offline["Offline Build Pipeline (src/koriander/scripts/build_gazetteer_de.py)"]
         GeoNames["GeoNames DE.zip<br/>(PLZ, Ort, Bundesland)"]
-        OSM["Geofabrik OSM .osm.pbf<br/>(PLZ, City, Street)"]
-        DuckDB[("data/gazetteer.duckdb<br/>Tables: postal_codes, streets")]
+        DuckDB[("src/koriander/data/gazetteer.duckdb<br/>Table: postal_codes")]
         GeoNames --> DuckDB
-        OSM --> DuckDB
     end
 
     subgraph Entry["Entry & Configuration"]
@@ -38,28 +36,26 @@ flowchart TD
     FastGate{"Fast-Path Gate<br/>(enable_fast_path &<br/>core fields present?)"}
 
     subgraph S2["Stage 2: Constrained Extraction (stage2_llm.py)"]
-        Agent["Pydantic-AI Agent (temp=0.0)<br/>Local OpenAI-Compatible Runtime<br/>(Ollama / llama.cpp / MLX / vLLM)"]
+        Agent["Pydantic-AI Agent (temp=0.0)<br/>Local OpenAI-Compatible Runtime<br/>(mlx_lm.server / Ollama / llama.cpp / vLLM)"]
         LLMOut(["LLMExtractedAddress"])
         Agent --> LLMOut
     end
 
     subgraph S3["Stage 3: Gazetteer Grounding (stage3_grounding.py)"]
-        PLZVerify["PLZ <-> City & State Verification<br/>+ Missing PLZ Backfill"]
-        StreetSnap["Bounded RapidFuzz Street Snapping<br/>(within resolved PLZ)"]
-        GroundGate{"Fast-Path<br/>Verified?"}
+        Ground["Street Abbreviation Expansion +<br/>PLZ <-> City & State Verification<br/>+ Missing PLZ Backfill"]
+        GroundGate{"Fast-Path<br/>verified_postal?"}
         FinalOut(["ParsedGermanAddress<br/>(grounding_status + confidence)"])
-        PLZVerify --> StreetSnap --> GroundGate
+        Ground --> GroundGate
     end
 
-    Main -->|"raw_address"| Regex
+    Main -->|"raw_address"| S1
     PrepOut --> FastGate
 
-    FastGate -->|"Yes (Fast Candidate)"| PLZVerify
+    FastGate -->|"Yes (Fast Candidate)"| Ground
     FastGate -->|"No (Ambiguous / Incomplete)"| Agent
 
-    LLMOut --> PLZVerify
-    DuckDB -.->|"Read-Only SQL"| PLZVerify
-    DuckDB -.->|"Read-Only SQL"| StreetSnap
+    LLMOut --> Ground
+    DuckDB -.->|"Read-Only SQL"| Ground
 
     GroundGate -->|"Yes / Final Pass"| FinalOut
     GroundGate -->|"No (Escalate Fast Candidate)"| Agent
@@ -72,34 +68,37 @@ flowchart TD
 
 ```text
 .
-├── .env.example
-├── .pre-commit-config.yaml
-├── main.py                              # CLI (`parse`) and FastAPI (`serve`) entry point
-├── pyproject.toml                       # uv dependencies, Ruff, and ty configuration
+├── Makefile                                  # Lint, format, and type-check targets
+├── .pre-commit-config.yaml                   # Pre-commit hooks (ruff, ty, uv-lock)
+├── main.py                                   # CLI (`parse`) and FastAPI (`serve`) entry point
+├── pyproject.toml                            # uv dependencies, Ruff, and ty configuration
 ├── README.md
 ├── uv.lock
+├── tests
+│   └── test_pipeline.py                      # Unit tests for Stage 1, Stage 3, and fast-path
 └── src
     └── koriander
         ├── __init__.py
-        ├── pipeline.py                  # End-to-end 3-stage orchestrator
-        ├── schema.py                   # Stage 1, Stage 2, and final Pydantic models
-        ├── settings.py                  # Typed settings via pydantic-settings
-        ├── stage1_preprocess.py         # German regex anchors + GLiNER2.5 extractor
-        ├── stage2_llm.py                # Pydantic-AI constrained LLM + fast-path gate
-        ├── stage3_grounding.py          # DuckDB PLZ/city verification & RapidFuzz street snap
+        ├── pipeline.py                       # End-to-end 3-stage orchestrator (KorianderPipeline)
+        ├── schema.py                         # Stage 1, Stage 2, and final Pydantic models
+        ├── settings.py                       # Typed settings via pydantic-settings (KORIANDER_*)
+        ├── stage1_preprocess.py              # German regex anchors + GLiNER2.5 extractor
+        ├── stage2_llm.py                     # Pydantic-AI constrained LLM + fast-path gate
+        ├── stage3_grounding.py               # DuckDB PLZ/city verification & street formatting
         ├── data
-        │   ├── gazetteer.duckdb         # Generated offline German gazetteer
-        │   └── raw                      # Cached GeoNames & Geofabrik OSM downloads
+        │   ├── gazetteer.duckdb              # Generated offline German gazetteer
+        │   └── raw                           # Cached GeoNames DE.zip / DE.txt downloads
         └── scripts
-            └── build_gazetteer_de.py    # Offline GeoNames + OSM -> DuckDB ETL script
+            ├── build_gazetteer_de.py         # Offline GeoNames -> DuckDB ETL script
+            └── eval_benchmarks.py            # Benchmark script on deepparse/worldwide-addresses
 ```
 
 ---
 
 ## Prerequisites & Installation
 
-- **Python 3.12+** managed with [`uv`](https://docs.astral.sh/uv/)
-- **A local OpenAI-compatible LLM server** (such as [Ollama](https://ollama.com/), `llama.cpp` `llama-server`, `mlx_lm.server`, or `vLLM`) running a quantized 3B–8B instruction model (e.g., `qwen2.5:7b-instruct`)
+- **Python 3.13+** managed with [`uv`](https://docs.astral.sh/uv/)
+- **A local OpenAI-compatible LLM server** (such as `mlx_lm.server`, [Ollama](https://ollama.com/), `llama.cpp` `llama-server`, or `vLLM`) serving an instruction model (default: `mlx-community/Qwen2.5-0.5B-Instruct-4bit` at `http://127.0.0.1:8081/v1`)
 
 Install dependencies and set up Git hooks:
 
@@ -108,52 +107,42 @@ uv sync
 uv run pre-commit install
 ```
 
-Copy `.env.example` to `.env` and adjust model/endpoint values if needed:
-
-```bash
-cp .env.example .env
-```
-
 ---
 
 ## Building the German Gazetteer
 
-Before running koriander, build `src/koriande/data/gazetteer.duckdb`. The ETL script downloads GeoNames `DE.zip` and streams OpenStreetMap extracts via `pyosmium` to index German 5-digit postal codes (*PLZ*), municipalities (*Ort*), federal states (*Bundesland*), and deduplicated street names.
-
-**Quick test build (Bremen only, ~5 seconds):**
+Before running koriander, build `src/koriander/data/gazetteer.duckdb`. The ETL script downloads GeoNames `DE.zip` and indexes German 5-digit postal codes (*PLZ*), municipalities (*Ort*), and federal states (*Bundesland*) into the `postal_codes` table:
 
 ```bash
-uv run src/koriander/scripts/build_gazetteer_de.py --region bremen
+uv run src/koriander/scripts/build_gazetteer_de.py
 ```
 
-**Full nationwide build (all of Germany, ~4.3 GB OSM download, ~45 seconds):**
+Optional flags:
 
-```bash
-uv run src/koriander/scripts/build_gazetteer_de.py --region germany
-```
-
-You can also target any individual German federal state slug supported by Geofabrik (e.g., `--region bayern`, `--region berlin`, `--region hessen`).
+- `--db <path>`: Output DuckDB path (defaults to `KORIANDER_GAZETTEER_DB_PATH`).
+- `--raw-dir <path>`: Cache directory for `DE.zip` / `DE.txt` (defaults to `KORIANDER_RAW_DATA_DIR`).
 
 ---
 
 ## Configuration
 
-All settings are managed in `src/koriander/settings.py` via `pydantic-settings` and can be overridden in `.env` or environment variables using the `KORIANDE_` prefix:
+All settings are managed in `src/koriander/settings.py` via `pydantic-settings` and can be overridden in `.env` or environment variables using the `KORIANDER_` prefix:
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
-| `koriander_GAZETTEER_DB_PATH` | `src/koriande/data/gazetteer.duckdb` | Path to the compiled DuckDB gazetteer |
-| `koriander_GLINER_MODEL_NAME` | `fastino/gliner2.5-multi-v1` | Hugging Face model ID for Stage 1 span extraction |
-| `koriander_GLINER_DEVICE` | `cpu` | Inference device for GLiNER2.5 (`cpu`, `cuda`, `mps`) |
-| `koriander_LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible base URL for Stage 2 |
-| `koriander_LLM_MODEL_NAME` | `qwen2.5:7b-instruct` | Model identifier served at `LLM_BASE_URL` |
-| `koriander_LLM_API_KEY` | `local` | API key passed to the OpenAI-compatible provider |
-| `koriander_LLM_TEMPERATURE` | `0.0` | Sampling temperature for structured extraction |
-| `koriander_ENABLE_FAST_PATH` | `true` | Bypass Stage 2 LLM when Stage 1 + Stage 3 verify cleanly |
-| `koriander_CITY_FUZZY_THRESHOLD` | `80` | Minimum RapidFuzz score (`0–100`) for city matching |
-| `koriander_STREET_FUZZY_THRESHOLD` | `86` | Minimum RapidFuzz score (`0–100`) for street snapping |
-| `koriander_API_HOST` | `0.0.0.0` | FastAPI bind host |
-| `koriander_API_PORT` | `8000` | FastAPI bind port |
+| `KORIANDER_DATA_DIR` | `src/koriander/data` | Base data directory |
+| `KORIANDER_RAW_DATA_DIR` | `src/koriander/data/raw` | Cache directory for raw GeoNames downloads |
+| `KORIANDER_GAZETTEER_DB_PATH` | `src/koriander/data/gazetteer.duckdb` | Path to the compiled DuckDB gazetteer |
+| `KORIANDER_GLINER_MODEL_NAME` | `fastino/gliner2.5-multi-v1` | Hugging Face model ID for Stage 1 span extraction |
+| `KORIANDER_GLINER_DEVICE` | `cpu` | Inference device for GLiNER2.5 (`cpu`, `cuda`, `mps`) |
+| `KORIANDER_LLM_BASE_URL` | `http://127.0.0.1:8081/v1` | OpenAI-compatible base URL for Stage 2 |
+| `KORIANDER_LLM_MODEL_NAME` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | Model identifier served at `LLM_BASE_URL` |
+| `KORIANDER_LLM_API_KEY` | `local` | API key passed to the OpenAI-compatible provider |
+| `KORIANDER_LLM_TEMPERATURE` | `0.0` | Sampling temperature for structured extraction (`0.0–2.0`) |
+| `KORIANDER_ENABLE_FAST_PATH` | `true` | Bypass Stage 2 LLM when Stage 1 + Stage 3 verify cleanly |
+| `KORIANDER_CITY_FUZZY_THRESHOLD` | `80` | Minimum RapidFuzz score (`0–100`) for city matching |
+| `KORIANDER_API_HOST` | `0.0.0.0` | FastAPI bind host |
+| `KORIANDER_API_PORT` | `8000` | FastAPI bind port |
 
 ---
 
@@ -187,15 +176,14 @@ Example output (`ParsedGermanAddress`):
   "district": null,
   "state": "Bremen",
   "country_code": "DE",
-  "grounding_status": "verified_street",
-  "confidence": 0.99
+  "grounding_status": "verified_postal",
+  "confidence": 0.94
 }
 ```
 
 #### Grounding Status Values
 
-- `verified_street`: Both the 5-digit PLZ/city pair and the street name matched in `gazetteer.duckdb`.
-- `verified_postal`: The 5-digit PLZ and city (or `Postfach` / `Packstation` destination) matched GeoNames, while the street could not be matched.
+- `verified_postal`: The 5-digit PLZ and city (or a unique city-to-PLZ backfill) matched GeoNames in `gazetteer.duckdb`.
 - `needs_review`: The extracted PLZ exists in Germany, but the extracted city contradicts it (e.g., `"80331 Hamburg"`).
 - `unverified`: No matching PLZ or city record was found in the local gazetteer.
 
@@ -218,9 +206,9 @@ curl -X POST http://localhost:8000/parse \
 ### 3. Python API
 
 ```python
-from koriander.pipeline import KoriandePipeline
+from koriander.pipeline import KorianderPipeline
 
-pipeline = korianderPipeline()
+pipeline = KorianderPipeline()
 try:
     parsed = pipeline.parse("Kirchstr. 8, 97209 Veitshöchheim")
     print(parsed.model_dump())
@@ -230,19 +218,38 @@ finally:
 
 ---
 
+## Testing & Benchmarking
+
+Run the unit test suite:
+
+```bash
+uv run pytest
+```
+
+Run the benchmark script against German addresses from `deepparse/worldwide-addresses` (requires a running LLM server for non-fast-path cases):
+
+```bash
+uv run src/koriander/scripts/eval_benchmarks.py --limit 50
+```
+
+---
+
 ## Development, Linting & Type Checking
 
-koriander uses **Ruff** for linting/formatting and **ty** for static type checking, enforced via `pre-commit`:
+koriander uses **Ruff** for linting/formatting and **ty** for static type checking, enforced via `pre-commit` and `Makefile`:
 
 ```bash
 # Lint and auto-fix
-uv run ruff check --fix
+make lint
 
 # Format code
-uv run ruff format
+make format
 
 # Run static type checks
-uv run ty check
+make ty
+
+# Run lint, format, and type checks together
+make check
 
 # Run all pre-commit hooks manually
 uv run pre-commit run --all-files
