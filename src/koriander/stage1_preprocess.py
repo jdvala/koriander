@@ -7,7 +7,7 @@ from koriander.schema import DeterministicAnchors, GlinerHints, PreprocessedAddr
 
 # German deterministic regex patterns
 RE_CARE_OF = re.compile(r"(?im)^(?:c/o|z\.\s*hd\.?|zu\s+h[äa]nden(?:\s+von)?|bei)\s*[:\-]?\s*(.+)$")
-RE_POSTFACH = re.compile(r"(?i)\b(postfach\s+\d[\d\s]{1,12}\d)\b")
+RE_POSTFACH = re.compile(r"(?i)\b(postfach[ \t]+\d[0-9 \t]{1,12}\d)\b")
 RE_PACKSTATION = re.compile(r"(?i)\b((?:packstation|postfiliale|paketshop)\s+\d{1,4})\b")
 RE_POSTNUMMER = re.compile(r"(?i)\b(?:postnummer\s*[:#]?\s*)?(\d{8,10})\b")
 RE_DE_PLZ = re.compile(r"(?i)(?:\b(?:D|DE)\s*[-\u2013]\s*)?\b(\d{5})\b")

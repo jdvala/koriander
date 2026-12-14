@@ -133,8 +133,8 @@ def test_pipeline_fast_path_skips_llm(
         def run(self, _prep: PreprocessedAddress) -> LLMExtractedAddress:
             raise AssertionError("Stage 2 LLM should not be invoked on clean fast-path input")
 
-    monkeypatch.setattr(pipe, "stage1", StubStage1())
-    monkeypatch.setattr(pipe, "stage2", FailIfCalledStage2())
+    monkeypatch.setattr(pipe, "stage1", StubStage1(), raising=False)
+    monkeypatch.setattr(pipe, "stage2", FailIfCalledStage2(), raising=False)
 
     try:
         result = pipe.parse("Kirchstr. 8, 97209 Veitshöchheim")

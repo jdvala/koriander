@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      # get the code
+      - name: checkout code
+        uses: actions/checkout@v4
+
+      # install python and uv
+      - name: set up uv and python
+        uses: astral-sh/setup-uv@v3
+        with:
+          python-version: "3.13"
+
+      # cache deps so it's faster next time
+      - name: restore uv cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
+
+      # install everything we need
+      - name: install dependencies
+        run: uv sync --all-groups
+
+      # lint the code
+      - name: run ruff check
+        run: uv run ruff check .
+
+      # check formatting
+      - name: run ruff format check
+        run: uv run ruff format --check .
+
+      # type check
+      - name: run ty check
+        run: uv run ty check
+
+      # run tests
+      - name: run tests
+        run: uv run pytest
